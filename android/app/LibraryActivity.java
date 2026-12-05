@@ -205,6 +205,12 @@ public final class LibraryActivity extends Activity {
         SupportDiagnostics.event("apo_experiment_option","value="+next);
         PowerDiagnostics.apo(this,next,"library");render();
     }
+    private boolean restoreOnExit(){return getSharedPreferences(CAPTURE_OPTIONS,0).getBoolean(SessionPolicy.RESTORE_ON_EXIT,true);}
+    private void toggleRestoreOnExit(){
+        boolean next=!restoreOnExit();
+        if(!getSharedPreferences(CAPTURE_OPTIONS,0).edit().putBoolean(SessionPolicy.RESTORE_ON_EXIT,next).commit()){showNotice("设置未保存","请检查后重试。");return;}
+        SupportDiagnostics.event("restore_on_exit_option","value="+next);render();
+    }
     private void toggleKeepScreenOn(){
         boolean next=!keepScreenOn();
         if(!getSharedPreferences(CAPTURE_OPTIONS,0).edit().putBoolean(SessionPolicy.KEEP_SCREEN_ON,next).commit()){showNotice("设置未保存","请检查后重试。");return;}
@@ -220,7 +226,7 @@ public final class LibraryActivity extends Activity {
         if(destroyed||idle==null||!idle.enabled())return;long now=SystemClock.uptimeMillis();
         if(!idle.due(now)){scheduleIdle();return;}
         if(page==null||busy||exiting||capturePending||pendingExit||mode.equals("loading")||captureRecoveryBlocked()){ui.postDelayed(this,SessionPolicy.IDLE_RECHECK_MS);return;}
-        SupportDiagnostics.event("idle_exit","screen=library minutes="+idleMinutes());exitToCamera();
+        SupportDiagnostics.event("idle_exit","screen=library minutes="+idleMinutes());exitToCamera("idle_library");
     }};
     /** How far a page is from the home screen, for the direction of its entry. */
     private static int depth(String mode){return mode.equals("library")?0:mode.equals("options")?1:2;}
@@ -299,6 +305,7 @@ public final class LibraryActivity extends Activity {
             rows.add(new CameraPage.Row("屏幕常亮","实验：关闭后不再设置 FLAG_KEEP_SCREEN_ON",SessionPolicy.keepLabel(keepScreenOn())));
             rows.add(new CameraPage.Row("APO 实验","实验：每次回到前台发送 APO/NORMAL 广播",SessionPolicy.apoLabel(apoExperiment())));
             if(SonyAppPolicy.hasDebugHelper(this))rows.add(new CameraPage.Row("测试连接","打开已安装的相机调试工具","打开"));
+            rows.add(new CameraPage.Row("退出时恢复自动关机","退出应用前发 APO/NORMAL 并重设省电时间",SessionPolicy.keepLabel(restoreOnExit())));
             if(optionsFocus!=null){for(int i=0;i<rows.size();i++)if(rows.get(i).title.equals(optionsFocus))selection=i;optionsFocus=null;}
             page.note="当前验证机型 Sony A6300";page.footer="↑↓ 选择   ● 确认   MENU 返回";
         }else if(mode.equals("delete_confirm")){
@@ -532,7 +539,7 @@ public final class LibraryActivity extends Activity {
         if(request==CAPTURE_REQUEST){capturePending=false;captureAway=false;
             // Trash key in shooting: the session has closed; leave through the
             // same native exit as MENU → 退出应用 once this screen resumes.
-            if(data!=null&&data.getBooleanExtra("exit_app",false)){pendingExit=true;SupportDiagnostics.event("exit_from_capture","");}
+            if(data!=null&&data.getBooleanExtra("exit_app",false)){pendingExit=true;pendingReason="capture_"+data.getStringExtra("exit_reason");SupportDiagnostics.event("exit_from_capture","reason="+pendingReason);}
             if(data!=null&&data.getBooleanExtra("capture_recovery",false)){requireReleasedCapture();return;}
             if(data!=null&&data.getBooleanExtra("restart_capture",false)){restartCapture(data.getStringExtra("lut_id"));return;}
             captureRestarts=0;
@@ -566,20 +573,21 @@ public final class LibraryActivity extends Activity {
         }else if(mode.equals("options")){
             String row=page.rows.get(selection).title;
             if(row.equals("导入 LUT")){mode="import";selection=0;}else if(row.equals("使用说明")){mode="help";selection=0;}
-            else if(row.equals("应用内相册")){gallery();return;}else if(row.equals("退出应用")){exitToCamera();return;}
+            else if(row.equals("应用内相册")){gallery();return;}else if(row.equals("退出应用")){exitToCamera("menu_exit_row");return;}
             else if(row.equals("测试连接")){openDebugHelper();return;}
             else if(row.equals("保存方式")){cycleSaveMode();return;}
             else if(row.equals("界面动效")){toggleMotion();return;}
             else if(row.equals("闲置自动退出")){cycleIdleExit();return;}
             else if(row.equals("屏幕常亮")){toggleKeepScreenOn();return;}
             else if(row.equals("APO 实验")){toggleApoExperiment();return;}
+            else if(row.equals("退出时恢复自动关机")){toggleRestoreOnExit();return;}
             else if(row.equals("导出诊断日志")){exportDiagnostics();return;}
             render();
         }else if(mode.equals("delete_confirm")){if(selection==1)deleteLut();else libraryPage();
         }else if(mode.equals("diagnostics")){if(selection==0)exportDiagnostics();else libraryPage();
         }else if(mode.equals("preview_options")||mode.equals("preview_warning")||mode.equals("preview_error")){
             if(selection==2)libraryPage();else choosePreview(selection==0);
-        }else if(mode.equals("exit_error")){if(selection==0)exitToCamera();else if(selection==1&&SonyAppPolicy.hasDebugHelper(this))openDebugHelper();else libraryPage();
+        }else if(mode.equals("exit_error")){if(selection==0)exitToCamera("exit_error_retry");else if(selection==1&&SonyAppPolicy.hasDebugHelper(this))openDebugHelper();else libraryPage();
         }else if(mode.equals("help")){mode="options";optionsFocus="使用说明";render();
         }else if(mode.equals("notice")){if(selection==1){exportDiagnostics();return;}if(previous.equals("loading")){initializeLibrary();return;}mode=previous;selection=0;render();}
     }
@@ -593,6 +601,9 @@ public final class LibraryActivity extends Activity {
             selection=returnMode.equals("options")?returnSelection:1;render();
         }});
     }
+    /** Which path asked to leave; read by SonyAppPolicy just before the native exit. */
+    private void exitToCamera(String reason){SonyAppPolicy.exitReason=reason==null?"unknown":reason;exitToCamera();}
+    private String pendingReason="capture_exit";
     private void exitToCamera(){
         if(!requireReleasedCapture())return;
         if(exiting||busy)return;exiting=true;previewRequests.next();
@@ -609,7 +620,7 @@ public final class LibraryActivity extends Activity {
         if(destroyed||!pendingExit)return;
         boolean blocked=captureRecoveryBlocked();
         if(blocked||busy){if(blocked)requireReleasedCapture();ui.removeCallbacks(this);ui.postDelayed(this,3000);return;}
-        pendingExit=false;exitToCamera();
+        pendingExit=false;exitToCamera(pendingReason);
     }};
     private void showExitFailure(String detail){mode="exit_error";selection=0;notice=detail;render();}
     private void openDebugHelper(){
@@ -617,16 +628,16 @@ public final class LibraryActivity extends Activity {
         try{SonyAppPolicy.openDebugHelper(this);}
         catch(RuntimeException error){android.util.Log.e("LutUI","debug_helper_start_failed",error);showExitFailure("测试连接未能打开，请检查安装状态。");}
     }
-    @Override public void onBackPressed(){if(exiting)return;if(page==null){exitToCamera();return;}if(busy)return;if(mode.equals("library")){
+    @Override public void onBackPressed(){if(exiting)return;if(page==null){exitToCamera("back_no_page");return;}if(busy)return;if(mode.equals("library")){
             // MENU closes the LUT actions first; on the list or sidebar it opens the app settings.
             if(home.key(UiKeys.BACK)==LibraryHome.MOVED){render();requestPreview();return;}
             diagnosticExport="";mode="options";selection=0;render();}
-        else if(mode.equals("notice")){if(previous.equals("loading"))exitToCamera();else action();}else if(mode.equals("help")){mode="options";optionsFocus="使用说明";render();}else libraryPage();}
+        else if(mode.equals("notice")){if(previous.equals("loading"))exitToCamera("back_notice");else action();}else if(mode.equals("help")){mode="options";optionsFocus="使用说明";render();}else libraryPage();}
     private void moveSelection(int delta){if(page.rows.isEmpty())return;selection=UiList.move(selection,delta,page.rows.size());render();}
     @Override public boolean dispatchKeyEvent(KeyEvent e){PowerDiagnostics.key("library",e);if(idle!=null){idle.touch(SystemClock.uptimeMillis());scheduleIdle();}
         if(UiKeys.modeDial(e))return true; // Sony owns the PASM dial; never let it close the app.
-        if(UiKeys.exit(e)){if(!exiting&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0){SupportDiagnostics.event("exit_key","screen=library key="+e.getKeyCode()+" scan="+e.getScanCode());exitToCamera();}return true;}
-        if(exiting)return true;int key=UiKeys.key(e),dial=UiKeys.dial(e);if(key==UiKeys.NONE&&dial==0)return super.dispatchKeyEvent(e);if(e.getAction()!=KeyEvent.ACTION_DOWN)return true;if(page==null){if(key==UiKeys.BACK)exitToCamera();return true;}
+        if(UiKeys.exit(e)){if(!exiting&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0){SupportDiagnostics.event("exit_key","screen=library key="+e.getKeyCode()+" scan="+e.getScanCode());exitToCamera("trash_key_library");}return true;}
+        if(exiting)return true;int key=UiKeys.key(e),dial=UiKeys.dial(e);if(key==UiKeys.NONE&&dial==0)return super.dispatchKeyEvent(e);if(e.getAction()!=KeyEvent.ACTION_DOWN)return true;if(page==null){if(key==UiKeys.BACK)exitToCamera("back_no_page");return true;}
         page.keyPressed(); // a page entry in flight ends here; the key acts at once
         if(busy)return true;
         if(key==UiKeys.PLAY){openGallery(null);}

@@ -1,8 +1,9 @@
 # Unreleased
 
-- 诊断构建 `0.12.1-beta.2-diag-apo1`（A7 II 自动关机排查，不是发行版）：
+- 诊断构建 `0.12.1-beta.2-diag-apo2`（A7 II 自动关机排查，不是发行版）：
   - 日志新增：每个按键（`key screen= key= scan= action=`，拨轮和连发每秒折叠成一行）；LUT 库和拍摄页在前台时每 5 秒记一次 `apo_tick`（`auto_power_off`、与上一次的间隔 `dt_ms`，间隔明显大于 5 秒说明系统期间挂起过）；`keep_screen_on`、`apo_broadcast` 的状态和失败。
   - 应用设置新增三项，默认都是原行为：「闲置自动退出」（关／1／3 分钟，默认关；LUT 库和拍摄页都生效，拍摄页走和删除键相同的安全退出）、「屏幕常亮」（开／关，关时不设 `FLAG_KEEP_SCREEN_ON`）、「APO 实验」（关／APO/NORMAL，开时每次回到前台发广播 `com.android.server.DAConnectionManagerService.apo`，`apo_info=APO/NORMAL`）。
+  - 退出时恢复自动关机（apo2；应用设置「退出时恢复自动关机」，默认开）：所有退出路径（删除键、闲置退出、菜单「退出应用」、返回键）都经过 `SonyAppPolicy.requestNativeExit`，在 `DAConnectionManager.finish()` 之前先发 `apo_info=APO/NORMAL` 广播，再用 `Settings.setAutoPowerOffTime` 把相机最近报告的省电时间设回去，日志 `apo_restore_on_exit reason=`、`apo_set_time`、失败时 `apo_restore_on_exit_failed`，写完立刻落盘；退出后 3 秒和 30 秒各记一次 `apo_post_exit`。
   - 新主机测试 `SessionPolicyTest`（选项、闲置计时、按键折叠）。
 
 # v0.12.1-beta.2

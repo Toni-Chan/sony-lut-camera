@@ -14,6 +14,8 @@ import android.os.Parcel;
 final class SonyAppPolicy {
     private static final String HELPER="org.hongen.sonydevconnect";
     interface ExitListener {void failed(Exception error);}
+    /** Path that asked to leave (set by the library before the exit starts); logged with the restore. */
+    static volatile String exitReason="unknown";
     /** Ordinary installs exit directly. When our optional debug helper exists,
      * drain its link BEFORE Sony kills background apps/unmounts Android. */
     static final class ExitRequest {
@@ -103,9 +105,11 @@ final class SonyAppPolicy {
     }
     /** Call only from the idle library after capture ownership has been released. */
     private static void requestNativeExit(Activity activity)throws Exception{
+        // Diagnostic build: hand auto power-off back before Sony ends the app (see PowerDiagnostics).
+        PowerDiagnostics.restoreOnExit(activity,exitReason);
         Class<?> type=Class.forName("android.app.DAConnectionManager");
         Object manager=type.getConstructor(android.content.Context.class).newInstance(activity);
-        SupportDiagnostics.event("native_exit_requested","activity="+activity.getClass().getSimpleName());
+        SupportDiagnostics.event("native_exit_requested","activity="+activity.getClass().getSimpleName()+" reason="+exitReason);
         android.util.Log.i("LutUI","native_exit_requested activity="+activity.getClass().getSimpleName());
         type.getMethod("finish").invoke(manager);
     }

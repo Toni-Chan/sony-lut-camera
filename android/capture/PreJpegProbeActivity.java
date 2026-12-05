@@ -238,9 +238,10 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
      * as MENU (the shot, background writes and stores finish, close() restores
      * the camera and hands the shutter back); the library then runs its native
      * exit (退出应用) on the exit_app result. */
-    private boolean exitApp;
+    private boolean exitApp;private String exitReason="unknown";
     private void requestAppExit(String reason){
         if(isFinishing()||destroyed)return;
+        if(!exitApp)exitReason=reason;
         if(!exitApp)event("app_exit_requested","reason="+reason+" state="+gate.state()+" writing="+writing()+" busy="+(workerActive||gate.busy()));
         exitApp=true;ui.removeCallbacks(exitRetry);
         if(controls!=null)controls.closePanel(); // also drops a pending list write
@@ -269,7 +270,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         if(!safe){ui.postDelayed(this,SessionPolicy.IDLE_RECHECK_MS);return;}
         requestAppExit("idle");
     }};
-    private void setDoneResult(){if(exitApp)setResult(RESULT_OK,new android.content.Intent().putExtra("exit_app",true));else setResult(RESULT_OK);}
+    private void setDoneResult(){if(exitApp)setResult(RESULT_OK,new android.content.Intent().putExtra("exit_app",true).putExtra("exit_reason",exitReason));else setResult(RESULT_OK);}
     /** Owner decision 2026-11-22: PLAY shows the history over this open camera
      * instead of releasing it, so half-press returns to shooting at once (the
      * release, library hop and reopen took ~6 s on the A6300 2.01). Opens only
@@ -2322,7 +2323,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
                 recoveryDetached=true;recoverySnapshot("return_to_library");
                 // Finish the screen only. Native worker and retained buffers
                 // stay alive; the library's persistent fence blocks reopening.
-                setResult(Activity.RESULT_FIRST_USER,new android.content.Intent().putExtra("capture_recovery",true).putExtra("exit_app",exitApp));finish();return;
+                setResult(Activity.RESULT_FIRST_USER,new android.content.Intent().putExtra("capture_recovery",true).putExtra("exit_app",exitApp).putExtra("exit_reason",exitReason));finish();return;
             }
             if(productHud!=null){productHud.mode="error";productHud.detail="正在结束此次拍摄";
                 productHud.progress="正在确认已提交照片的保存。\n确认后返回 LUT 库。";productHud.footer="请保持相机开机";productHud.update();}

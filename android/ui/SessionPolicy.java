@@ -5,7 +5,8 @@ package io.github.englandlobster.lutcamera;
  * (no idle exit, no APO broadcast, screen kept on). */
 final class SessionPolicy {
     private SessionPolicy(){}
-    static final String IDLE_EXIT="idle_exit_minutes",APO_EXPERIMENT="apo_experiment",KEEP_SCREEN_ON="keep_screen_on";
+    static final String OPTIONS="capture_options",IDLE_EXIT="idle_exit_minutes",APO_EXPERIMENT="apo_experiment",KEEP_SCREEN_ON="keep_screen_on",
+        RESTORE_ON_EXIT="apo_restore_on_exit";
     static final int IDLE_DEFAULT=0;
     /** Unsafe moment (a write, the history, a list): look again this soon. */
     static final long IDLE_RECHECK_MS=5000;
