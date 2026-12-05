@@ -188,6 +188,40 @@ public final class LibraryActivity extends Activity {
         SupportDiagnostics.event("ui_motion","value="+next);
         page.motion(next);render();
     }
+    /** Diagnostic build (A7 II auto power-off): idle auto-exit, the APO broadcast and the
+     * screen-on flag are options here; defaults keep the upstream behaviour. */
+    private int idleMinutes(){return SessionPolicy.idleMinutes(getSharedPreferences(CAPTURE_OPTIONS,0).getInt(SessionPolicy.IDLE_EXIT,SessionPolicy.IDLE_DEFAULT));}
+    private boolean apoExperiment(){return getSharedPreferences(CAPTURE_OPTIONS,0).getBoolean(SessionPolicy.APO_EXPERIMENT,false);}
+    private boolean keepScreenOn(){return getSharedPreferences(CAPTURE_OPTIONS,0).getBoolean(SessionPolicy.KEEP_SCREEN_ON,true);}
+    private void cycleIdleExit(){
+        int next=SessionPolicy.nextIdle(idleMinutes());
+        if(!getSharedPreferences(CAPTURE_OPTIONS,0).edit().putInt(SessionPolicy.IDLE_EXIT,next).commit()){showNotice("设置未保存","请检查后重试。");return;}
+        SupportDiagnostics.event("idle_exit_option","minutes="+next);
+        idle=new SessionPolicy.Idle(SessionPolicy.idleMillis(next),SystemClock.uptimeMillis());scheduleIdle();render();
+    }
+    private void toggleApoExperiment(){
+        boolean next=!apoExperiment();
+        if(!getSharedPreferences(CAPTURE_OPTIONS,0).edit().putBoolean(SessionPolicy.APO_EXPERIMENT,next).commit()){showNotice("设置未保存","请检查后重试。");return;}
+        SupportDiagnostics.event("apo_experiment_option","value="+next);
+        PowerDiagnostics.apo(this,next,"library");render();
+    }
+    private void toggleKeepScreenOn(){
+        boolean next=!keepScreenOn();
+        if(!getSharedPreferences(CAPTURE_OPTIONS,0).edit().putBoolean(SessionPolicy.KEEP_SCREEN_ON,next).commit()){showNotice("设置未保存","请检查后重试。");return;}
+        SupportDiagnostics.event("keep_screen_option","value="+next);
+        PowerDiagnostics.keepScreen(this,next,"library");render();
+    }
+    /** Idle auto-exit: after the chosen idle time return to the camera so Sony's own
+     * auto power-off can take over. Every key re-arms it. */
+    private SessionPolicy.Idle idle;
+    private final PowerDiagnostics.Ticker tick=new PowerDiagnostics.Ticker(ui,"library");
+    private void scheduleIdle(){ui.removeCallbacks(idleCheck);if(idle!=null&&idle.enabled())ui.postDelayed(idleCheck,idle.remaining(SystemClock.uptimeMillis()));}
+    private final Runnable idleCheck=new Runnable(){public void run(){
+        if(destroyed||idle==null||!idle.enabled())return;long now=SystemClock.uptimeMillis();
+        if(!idle.due(now)){scheduleIdle();return;}
+        if(page==null||busy||exiting||capturePending||pendingExit||mode.equals("loading")||captureRecoveryBlocked()){ui.postDelayed(this,SessionPolicy.IDLE_RECHECK_MS);return;}
+        SupportDiagnostics.event("idle_exit","screen=library minutes="+idleMinutes());exitToCamera();
+    }};
     /** How far a page is from the home screen, for the direction of its entry. */
     private static int depth(String mode){return mode.equals("library")?0:mode.equals("options")?1:2;}
     /** The page drawn last, to play an entry only when the page changes. */
@@ -261,6 +295,9 @@ public final class LibraryActivity extends Activity {
                 else if(item.equals("使用说明"))rows.add(new CameraPage.Row(item,"色彩输入、按键和保存方式","查看"));
                 else if(item.equals("退出应用"))rows.add(new CameraPage.Row(item,"回到相机原生拍摄界面","退出"));
             }
+            rows.add(new CameraPage.Row("闲置自动退出",idleMinutes()==0?"不自动退出":"无操作后安全返回相机，由相机自己省电关机",SessionPolicy.idleLabel(idleMinutes())));
+            rows.add(new CameraPage.Row("屏幕常亮","实验：关闭后不再设置 FLAG_KEEP_SCREEN_ON",SessionPolicy.keepLabel(keepScreenOn())));
+            rows.add(new CameraPage.Row("APO 实验","实验：每次回到前台发送 APO/NORMAL 广播",SessionPolicy.apoLabel(apoExperiment())));
             if(SonyAppPolicy.hasDebugHelper(this))rows.add(new CameraPage.Row("测试连接","打开已安装的相机调试工具","打开"));
             if(optionsFocus!=null){for(int i=0;i<rows.size();i++)if(rows.get(i).title.equals(optionsFocus))selection=i;optionsFocus=null;}
             page.note="当前验证机型 Sony A6300";page.footer="↑↓ 选择   ● 确认   MENU 返回";
@@ -437,6 +474,9 @@ public final class LibraryActivity extends Activity {
                     .putExtra("save_raw",saveRaw())
                     // 界面动效 for the capture process: it never reads the preference file.
                     .putExtra(UiMotion.EXTRA_ENABLED,motionEnabled())
+                    .putExtra(SessionPolicy.IDLE_EXIT,idleMinutes())
+                    .putExtra(SessionPolicy.APO_EXPERIMENT,apoExperiment())
+                    .putExtra(SessionPolicy.KEEP_SCREEN_ON,keepScreenOn())
                     .putExtra("motion_probe",getIntent().getBooleanExtra("motion_probe",false))
                     .putExtra("store_test",getIntent().getStringExtra("store_test")),CAPTURE_REQUEST);
     }
@@ -530,6 +570,9 @@ public final class LibraryActivity extends Activity {
             else if(row.equals("测试连接")){openDebugHelper();return;}
             else if(row.equals("保存方式")){cycleSaveMode();return;}
             else if(row.equals("界面动效")){toggleMotion();return;}
+            else if(row.equals("闲置自动退出")){cycleIdleExit();return;}
+            else if(row.equals("屏幕常亮")){toggleKeepScreenOn();return;}
+            else if(row.equals("APO 实验")){toggleApoExperiment();return;}
             else if(row.equals("导出诊断日志")){exportDiagnostics();return;}
             render();
         }else if(mode.equals("delete_confirm")){if(selection==1)deleteLut();else libraryPage();
@@ -580,7 +623,8 @@ public final class LibraryActivity extends Activity {
             diagnosticExport="";mode="options";selection=0;render();}
         else if(mode.equals("notice")){if(previous.equals("loading"))exitToCamera();else action();}else if(mode.equals("help")){mode="options";optionsFocus="使用说明";render();}else libraryPage();}
     private void moveSelection(int delta){if(page.rows.isEmpty())return;selection=UiList.move(selection,delta,page.rows.size());render();}
-    @Override public boolean dispatchKeyEvent(KeyEvent e){if(UiKeys.modeDial(e))return true; // Sony owns the PASM dial; never let it close the app.
+    @Override public boolean dispatchKeyEvent(KeyEvent e){PowerDiagnostics.key("library",e);if(idle!=null){idle.touch(SystemClock.uptimeMillis());scheduleIdle();}
+        if(UiKeys.modeDial(e))return true; // Sony owns the PASM dial; never let it close the app.
         if(UiKeys.exit(e)){if(!exiting&&e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0){SupportDiagnostics.event("exit_key","screen=library key="+e.getKeyCode()+" scan="+e.getScanCode());exitToCamera();}return true;}
         if(exiting)return true;int key=UiKeys.key(e),dial=UiKeys.dial(e);if(key==UiKeys.NONE&&dial==0)return super.dispatchKeyEvent(e);if(e.getAction()!=KeyEvent.ACTION_DOWN)return true;if(page==null){if(key==UiKeys.BACK)exitToCamera();return true;}
         page.keyPressed(); // a page entry in flight ends here; the key acts at once
@@ -618,6 +662,8 @@ public final class LibraryActivity extends Activity {
         if(page!=null&&!displayStarted)try{page.startDisplayTracking();displayStarted=true;}catch(Exception error){android.util.Log.w("LutLibrary","display_resume_after_recovery",error);}
     }};
     @Override protected void onResume(){super.onResume();
+        PowerDiagnostics.keepScreen(this,keepScreenOn(),"library");PowerDiagnostics.apo(this,apoExperiment(),"library");tick.start();
+        idle=new SessionPolicy.Idle(SessionPolicy.idleMillis(idleMinutes()),SystemClock.uptimeMillis());scheduleIdle();
         if(pendingExit){ui.removeCallbacks(runPendingExit);ui.post(runPendingExit);}
         if(captureRecoveryBlocked()){ui.removeCallbacks(recoveryRefresh);ui.postDelayed(recoveryRefresh,3000);requireReleasedCapture();return;}
 
@@ -628,6 +674,6 @@ if(exiting&&page!=null){page.busy=false;exiting=false;render();}exiting=false;So
         if(page!=null&&!busy&&!pendingExit&&library!=null&&!capturePending&&!library.current())reopenLibrary("resume",false);
         if(page!=null)try{page.startDisplayTracking();displayStarted=true;}catch(ClassNotFoundException e){android.util.Log.i("LutLibrary","non-Sony UI preview");}catch(Exception e){showNotice("屏幕初始化失败",explain(e));}}
     @Override protected void onStop(){SupportDiagnostics.lifecycle(this,"stop");super.onStop();}
-    @Override protected void onPause(){SupportDiagnostics.lifecycle(this,"pause");ui.removeCallbacks(recoveryRefresh);ui.removeCallbacks(runPendingExit);if(capturePending)captureAway=true;ui.removeCallbacks(exitTimeout);if(exitRequest!=null)exitRequest.cancel();if(exiting)android.util.Log.i("LutUI","native_exit_activity_paused");if(page!=null)page.finishMotion();if(displayStarted){page.stopDisplayTracking();displayStarted=false;}super.onPause();}
+    @Override protected void onPause(){SupportDiagnostics.lifecycle(this,"pause");ui.removeCallbacks(recoveryRefresh);ui.removeCallbacks(runPendingExit);ui.removeCallbacks(idleCheck);tick.stop();if(capturePending)captureAway=true;ui.removeCallbacks(exitTimeout);if(exitRequest!=null)exitRequest.cancel();if(exiting)android.util.Log.i("LutUI","native_exit_activity_paused");if(page!=null)page.finishMotion();if(displayStarted){page.stopDisplayTracking();displayStarted=false;}super.onPause();}
     @Override protected void onDestroy(){SupportDiagnostics.lifecycle(this,"destroy");destroyed=true;previewRequests.next();io.shutdown();ui.removeCallbacksAndMessages(null);if(page!=null){page.finishMotion();page.clearPreview();}if(previews!=null)previews.clear();super.onDestroy();}
 }

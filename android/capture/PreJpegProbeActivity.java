@@ -249,6 +249,26 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         if(!isFinishing()&&!exitAfterWrites&&!stopAfterStore)ui.postDelayed(exitRetry,500);
     }
     private final Runnable exitRetry=new Runnable(){public void run(){if(exitApp&&active)requestAppExit("retry");}};
+    /** Diagnostic build (A7 II auto power-off): idle auto-exit through the same
+     * safe path as the trash key; keys and shots re-arm it, and it fires only
+     * when nothing is in flight. The options come with the Intent. */
+    private SessionPolicy.Idle idle;
+    private PowerDiagnostics.Ticker tick;
+    private final Runnable idleActivity=new Runnable(){public void run(){touchIdle();}};
+    private void touchIdle(){
+        if(idle==null||!idle.enabled())return;long now=SystemClock.uptimeMillis();idle.touch(now);
+        ui.removeCallbacks(idleCheck);if(active&&!closed&&!exitApp)ui.postDelayed(idleCheck,idle.remaining(now));
+    }
+    private final Runnable idleCheck=new Runnable(){public void run(){
+        if(idle==null||!idle.enabled()||!active||closed||destroyed||exitApp||isFinishing())return;
+        long now=SystemClock.uptimeMillis();
+        if(!idle.due(now)){ui.postDelayed(this,idle.remaining(now));return;}
+        boolean safe=gate.state()==PreJpegGate.State.READY&&!workerActive&&!storeRpcActive&&!writing()
+            &&!(storeCompletion!=null&&storeCompletion.pending())&&pendingReceipts==0
+            &&gallery==null&&!(controls!=null&&controls.panelOpen())&&!exitAfterWrites&&!stopAfterStore;
+        if(!safe){ui.postDelayed(this,SessionPolicy.IDLE_RECHECK_MS);return;}
+        requestAppExit("idle");
+    }};
     private void setDoneResult(){if(exitApp)setResult(RESULT_OK,new android.content.Intent().putExtra("exit_app",true));else setResult(RESULT_OK);}
     /** Owner decision 2026-11-22: PLAY shows the history over this open camera
      * instead of releasing it, so half-press returns to shooting at once (the
@@ -497,6 +517,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         // Diagnostic entries keep the verified pair; the product passes the user's choice.
         saveOriginal=getIntent().getBooleanExtra("save_original",!productUi());
         saveRaw=getIntent().getBooleanExtra("save_raw",false);
+        idle=new SessionPolicy.Idle(productUi()?SessionPolicy.idleMillis(getIntent().getIntExtra(SessionPolicy.IDLE_EXIT,0)):0,SystemClock.uptimeMillis());
         storeTest=getIntent().getStringExtra("store_test");
         // Device test: fail every shot after develop, where an APS-C geometry
         // mismatch failed (NAS 298007, 俯瞰风景), to observe the exit that follows.
@@ -554,7 +575,8 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
             productHud.motion(uiMotion());productHud.steady=hudSteady;
             if(getIntent().getBooleanExtra("motion_probe",false))productHud.probeAllocations();}
         page=frame;setContentView(frame);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(productUi())PowerDiagnostics.keepScreen(this,getIntent().getBooleanExtra(SessionPolicy.KEEP_SCREEN_ON,true),"capture");
+        else getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         thread=new HandlerThread("prejpeg-probe");thread.start();work=new Handler(thread.getLooper());
         storeObserverThread=new HandlerThread("store-confirmation");storeObserverThread.start();storeObserver=new Handler(storeObserverThread.getLooper());
     }
@@ -1178,7 +1200,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
             maybeOpenGallery();
         }catch(Throwable e){failure("cancel_recovery",e);}
     }
-    private void arm(String origin){
+    private void arm(String origin){ui.post(idleActivity);
         if(gate.state()==PreJpegGate.State.READY&&autoPreview!=null&&!autoPreview.shotStarted()){
             autoPreview.fail(new IOException("shutter before preview baseline barrier: "+origin));return;
         }
@@ -1429,7 +1451,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         writeReceipt(null,q.file,q.lut,Math.max(0,q.display),Math.max(0,q.ready));
     }
     private boolean writing(){QueuedShot q=queued;return q!=null&&q.file==null&&!q.handedOff;}
-    private void writingChanged(){
+    private void writingChanged(){touchIdle();
         if(productHud==null)return;
         productHud.writing=writing()?(playbackRequested?"写入中 · 写完打开相册":"写入中"):"";productHud.invalidate();
     }
@@ -1593,7 +1615,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         }catch(Throwable e){failure("unlock_next_shot",e);}
         finally{finishingRearm=false;}
     }
-    private void completeRearm(long shot){
+    private void completeRearm(long shot){ui.post(idleActivity);
         try{
             if(!gate.rearmed(shot))throw new IllegalStateException("capture state changed while unlocking");
             nextReadyAt=SystemClock.elapsedRealtime();
@@ -2154,7 +2176,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         stopZoomNow(SystemClock.uptimeMillis());
         if(closed||workerActive||storeRpcActive||gate.busy()||(storeCompletion!=null&&storeCompletion.pending()))return;
         if(productUi()){recordPair();recordQueued(queued,true);}
-        closed=true;ui.removeCallbacks(storeWatchdog);
+        closed=true;ui.removeCallbacks(storeWatchdog);ui.removeCallbacks(idleCheck);if(tick!=null)tick.stop();
         if(storeObserverThread!=null)storeObserverThread.quit();
         if(recoveryDetached&&review!=null)review.stopDisplayTracking();
         ui.removeCallbacks(retrySurface);surfaceWaitStarted=-1;
@@ -2253,7 +2275,9 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
             catch(Exception e){android.util.Log.e("SonyPreJpeg","error_display_resume_failed",e);}
             return;
         }
-        if(productUi())SonyAppPolicy.register(this);
+        if(productUi()){SonyAppPolicy.register(this);
+            PowerDiagnostics.apo(this,getIntent().getBooleanExtra(SessionPolicy.APO_EXPERIMENT,false),"capture");
+            if(tick==null)tick=new PowerDiagnostics.Ticker(ui,"capture");tick.start();touchIdle();}
         if(review!=null)try{review.startDisplayTracking();}catch(Exception e){failure("display_geometry",e);close();return;}
         if(preparePending){
             preparePending=false;
@@ -2277,7 +2301,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         }
         if(gallery!=null)gallery.pause();
         if(productHud!=null)productHud.finishMotion(); // no frame timer survives a pause
-        active=false;ui.removeCallbacks(exitRetry);ui.removeCallbacks(applySelection);if(controls!=null)controls.cancelPending();ui.removeCallbacks(retrySurface);surfaceWaitStarted=-1;ui.removeCallbacks(hideReviewStatus);ui.removeCallbacks(processingTick);ui.removeCallbacks(restoreGraphics);if(review!=null&&!recoveryDetached)review.stopDisplayTracking();close();super.onPause();}
+        active=false;ui.removeCallbacks(idleCheck);if(tick!=null)tick.stop();ui.removeCallbacks(exitRetry);ui.removeCallbacks(applySelection);if(controls!=null)controls.cancelPending();ui.removeCallbacks(retrySurface);surfaceWaitStarted=-1;ui.removeCallbacks(hideReviewStatus);ui.removeCallbacks(processingTick);ui.removeCallbacks(restoreGraphics);if(review!=null&&!recoveryDetached)review.stopDisplayTracking();close();super.onPause();}
     @Override protected void onDestroy(){if(productUi())lifecycle("destroy");destroyed=true;closeGallery();close();if(closed&&thread!=null&&pendingReceipts==0)thread.quit();
         if(Thread.getDefaultUncaughtExceptionHandler()==exceptionHandler)Thread.setDefaultUncaughtExceptionHandler(previousExceptionHandler);
         super.onDestroy();exitProductProcess();}
@@ -2324,6 +2348,7 @@ public class PreJpegProbeActivity extends Activity implements SurfaceHolder.Call
         close();
     }}
     @Override public boolean dispatchKeyEvent(KeyEvent e){int key=e.getKeyCode(),scan=e.getScanCode();
+        if(productUi()){PowerDiagnostics.key("capture",e);touchIdle();}
         // The shutter comes first: a half or full press lands every overlay
         // animation and removes its frame timer before anything else runs.
         if(productHud!=null&&(UiKeys.shutter(e)||key==KeyEvent.KEYCODE_FOCUS)){productHud.finishMotion();if(gallery!=null)gallery.finishMotion();}

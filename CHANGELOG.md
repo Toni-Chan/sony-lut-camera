@@ -1,5 +1,10 @@
 # Unreleased
 
+- 诊断构建 `0.12.1-beta.2-diag-apo1`（A7 II 自动关机排查，不是发行版）：
+  - 日志新增：每个按键（`key screen= key= scan= action=`，拨轮和连发每秒折叠成一行）；LUT 库和拍摄页在前台时每 5 秒记一次 `apo_tick`（`auto_power_off`、与上一次的间隔 `dt_ms`，间隔明显大于 5 秒说明系统期间挂起过）；`keep_screen_on`、`apo_broadcast` 的状态和失败。
+  - 应用设置新增三项，默认都是原行为：「闲置自动退出」（关／1／3 分钟，默认关；LUT 库和拍摄页都生效，拍摄页走和删除键相同的安全退出）、「屏幕常亮」（开／关，关时不设 `FLAG_KEEP_SCREEN_ON`）、「APO 实验」（关／APO/NORMAL，开时每次回到前台发广播 `com.android.server.DAConnectionManagerService.apo`，`apo_info=APO/NORMAL`）。
+  - 新主机测试 `SessionPolicyTest`（选项、闲置计时、按键折叠）。
+
 # v0.12.1-beta.2
 
 - 修复格式化存储卡或换卡后报「操作未完成」「`/mnt/sdcard/SONYLUT/LIBRARY/CHOICE.TMP (No such file or directory)`」。原因：从 LUT Camera 退回原生相机后，Sony 不结束 LUT 库进程；在原生菜单里格式化或换卡后再打开应用，Sony 只把原来的 LUT 库页面恢复到前台（只走 `onResume`，不走 `onCreate`），应用继续用格式化前缓存的 LUT 列表，进入拍摄时往已经不存在的 `LIBRARY/` 写 `CHOICE.TMP`。从 0.9.0 起就是这样，不是近期回归；0.11.1-beta.2 加了列表缓存后报错才变成 CHOICE.TMP。
