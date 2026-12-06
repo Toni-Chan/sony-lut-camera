@@ -6,7 +6,16 @@ package io.github.englandlobster.lutcamera;
 final class SessionPolicy {
     private SessionPolicy(){}
     static final String OPTIONS="capture_options",IDLE_EXIT="idle_exit_minutes",APO_EXPERIMENT="apo_experiment",KEEP_SCREEN_ON="keep_screen_on",
-        RESTORE_ON_EXIT="apo_restore_on_exit";
+        RESTORE_ON_EXIT="apo_restore_on_exit",EXIT_KILL="exit_kill_method";
+    /** What to do with the app process once Sony has been told to finish it. */
+    static final String KILL_OFF="off",KILL_DELAYED="delayed",KILL_NOW="now";
+    /** Delayed method: finish the activity at KILL_FINISH_MS, kill at KILL_DELAY_MS. */
+    static final long KILL_FINISH_MS=1500,KILL_DELAY_MS=2200;
+    static String killMethod(String stored){return KILL_OFF.equals(stored)||KILL_NOW.equals(stored)?stored:KILL_DELAYED;}
+    static String nextKill(String stored){String m=killMethod(stored);return m.equals(KILL_OFF)?KILL_DELAYED:m.equals(KILL_DELAYED)?KILL_NOW:KILL_OFF;}
+    static String killLabel(String stored){String m=killMethod(stored);return m.equals(KILL_OFF)?"关":m.equals(KILL_NOW)?"立即结束":"延迟结束";}
+    /** Seconds after the exit at which auto_power_off is sampled while the process is kept alive. */
+    static final int[] POST_EXIT_SECONDS={3,10,30,60};
     static final int IDLE_DEFAULT=0;
     /** Unsafe moment (a write, the history, a list): look again this soon. */
     static final long IDLE_RECHECK_MS=5000;

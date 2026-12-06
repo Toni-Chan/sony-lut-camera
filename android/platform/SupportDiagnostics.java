@@ -24,6 +24,7 @@ final class SupportDiagnostics {
         try{FileInputStream in=new FileInputStream("/proc/self/cmdline");byte[] b=new byte[256];int n;
             try{n=in.read(b);}finally{in.close();}if(n>0&&new String(b,0,n,"UTF-8").contains(":capture"))role="CAP";
         }catch(Exception e){android.util.Log.w("LutSupport","process role unavailable",e);}
+        PowerDiagnostics.appContext=context.getApplicationContext();
         internalDir=new File(context.getFilesDir(),"diagnostics");sdDir=new File(Environment.getExternalStorageDirectory(),"SONYLUT/DIAG/LOGS");
         String version="unknown";try{android.content.pm.PackageInfo info=context.getPackageManager().getPackageInfo(context.getPackageName(),0);version=info.versionName+" code="+info.versionCode;}catch(Exception ignored){}
         StringBuilder details=new StringBuilder("app="+version+" model="+Build.MODEL+" sdk="+Build.VERSION.SDK_INT+" release="+Build.VERSION.RELEASE+" abi="+Build.CPU_ABI+" max_heap="+Runtime.getRuntime().maxMemory());
@@ -43,8 +44,9 @@ final class SupportDiagnostics {
         String prior="previous=unavailable";
         try{sd=new DiagnosticStore(sdDir,role,header);prior=sd.previousSession(bootId);DiagnosticStore.remove(internalDir,role);}
         catch(Exception e){sdError=e.toString();openFallback();if(internal!=null)prior=internal.previousSession(bootId);}
-        event("process_start","role="+role+" pid="+android.os.Process.myPid()+" internal="+(internal!=null)+" sd="+(sd!=null)+" "+memory()+" internal_free="+free(internalDir)+" sd_free="+free(Environment.getExternalStorageDirectory())+" "+powerSettings());
+        event("process_start","role="+role+" pid="+android.os.Process.myPid()+" internal="+(internal!=null)+" sd="+(sd!=null)+" "+memory()+" internal_free="+free(internalDir)+" sd_free="+free(Environment.getExternalStorageDirectory())+" "+powerSettings()+" "+PowerDiagnostics.batteryText());
         event("previous_session",prior);
+        if("UI".equals(role))ExitProcess.reportPrevious(context.getApplicationContext());
         registerPowerEvents(context.getApplicationContext());
         final Thread.UncaughtExceptionHandler previous=Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler(){public void uncaughtException(Thread thread,Throwable error){
@@ -79,6 +81,8 @@ final class SupportDiagnostics {
         try{Object value=Class.forName("com.sony.scalar.sysutil.didep.Settings").getMethod("getAutoPowerOffTime").invoke(null);return "auto_power_off="+value;}
         catch(Throwable unavailable){return "auto_power_off=unavailable";}
     }
+    static String role(){return role;}
+    static String bootId(){return bootId;}
     static final String SONY_SUSPEND="com.android.server.SyncAndroidService.SUSPEND",SONY_RESUME="com.android.server.SyncAndroidService.RESUME";
     /** Records standby and wake as each process sees them; standby writes everything buffered first. */
     private static void registerPowerEvents(Context context){
@@ -89,6 +93,7 @@ final class SupportDiagnostics {
                 String action=intent.getAction();
                 String name=SONY_SUSPEND.equals(action)?"system_suspend":SONY_RESUME.equals(action)?"system_resume":android.content.Intent.ACTION_SCREEN_OFF.equals(action)?"screen_off":"screen_on";
                 event(name,powerSettings());
+                ExitProcess.noteBroadcast(c,name);
             }},filter);
         }catch(Throwable error){event("power_events_unavailable",error.getClass().getSimpleName());}
     }

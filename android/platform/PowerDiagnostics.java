@@ -53,10 +53,19 @@ final class PowerDiagnostics {
             catch(Throwable error){SupportDiagnostics.event("apo_restore_on_exit_failed","reason="+reason+" stage=set_time value="+value+" error="+why(error));}
         }else SupportDiagnostics.event("apo_set_time_skipped","reason="+reason+" no_positive_value "+state);
         SupportDiagnostics.flushPending();
-        // After the exit the library process lives on: sample the setting twice.
-        final Handler later=new Handler(android.os.Looper.getMainLooper());
-        for(final int seconds:new int[]{3,30})later.postDelayed(new Runnable(){public void run(){
-            SupportDiagnostics.event("apo_post_exit","after_s="+seconds+" "+apoText());}},seconds*1000L);
+        // What happens to the process afterwards (kill or post-exit samples) is ExitProcess's job.
+    }
+    static volatile android.content.Context appContext;
+    static String batteryText(){return batteryText(appContext);}
+    /** Battery level from the sticky broadcast, as "battery=NN%/mV"; "unavailable" when the camera sends none. */
+    static String batteryText(android.content.Context context){
+        try{
+            if(context==null)return "battery=unavailable";
+            Intent b=context.getApplicationContext().registerReceiver(null,new android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if(b==null)return "battery=unavailable";
+            int level=b.getIntExtra("level",-1),scale=b.getIntExtra("scale",-1);
+            return "battery="+(level<0||scale<=0?"unknown":(level*100/scale)+"%")+"/"+b.getIntExtra("voltage",-1)+"mV plugged="+b.getIntExtra("plugged",-1);
+        }catch(Throwable unavailable){return "battery=unavailable";}
     }
 
     /** APO experiment: tell the camera auto power-off is normal. No-op when off. */
@@ -104,7 +113,7 @@ final class PowerDiagnostics {
         Ticker(Handler ui,String screen){this.ui=ui;this.screen=screen;}
         void start(){
             if(running)return;running=true;last=SystemClock.uptimeMillis();
-            SupportDiagnostics.event("apo_tick","screen="+screen+" "+apoText()+" start=1");
+            SupportDiagnostics.event("apo_tick","screen="+screen+" "+apoText()+" start=1 "+batteryText());
             ui.postDelayed(this,SessionPolicy.TICK_MS);
         }
         void stop(){running=false;ui.removeCallbacks(this);}

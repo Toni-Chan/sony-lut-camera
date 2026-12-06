@@ -1,8 +1,9 @@
 # Unreleased
 
-- 诊断构建 `0.12.1-beta.2-diag-apo2`（A7 II 自动关机排查，不是发行版）：
+- 诊断构建 `0.12.1-beta.2-diag-apo3`（A7 II 自动关机排查，不是发行版）：
   - 日志新增：每个按键（`key screen= key= scan= action=`，拨轮和连发每秒折叠成一行）；LUT 库和拍摄页在前台时每 5 秒记一次 `apo_tick`（`auto_power_off`、与上一次的间隔 `dt_ms`，间隔明显大于 5 秒说明系统期间挂起过）；`keep_screen_on`、`apo_broadcast` 的状态和失败。
   - 应用设置新增三项，默认都是原行为：「闲置自动退出」（关／1／3 分钟，默认关；LUT 库和拍摄页都生效，拍摄页走和删除键相同的安全退出）、「屏幕常亮」（开／关，关时不设 `FLAG_KEEP_SCREEN_ON`）、「APO 实验」（关／APO/NORMAL，开时每次回到前台发广播 `com.android.server.DAConnectionManagerService.apo`，`apo_info=APO/NORMAL`）。
+  - 退出后结束进程（apo3；应用设置「退出后结束进程」：关 / 延迟结束（默认）/ 立即结束）：`DAConnectionManager.finish()` 返回后，延迟方式在 1.5 秒时结束库页 Activity，2.2 秒时先落盘并关闭日志、提交退出记录再 `Process.killProcess`；立即方式马上落盘并结束。库页忙、有未结束的拍摄记录或用户已回到应用时不结束。日志 `exit_kill_scheduled`、`exit_kill_fire`、`exit_kill_skipped`；下次启动写 `previous_exit`（方式、间隔、是否真的执行了结束、期间收到的 SUSPEND/RESUME）。选「关」时退出后 3/10/30/60 秒各记一次 `apo_post_exit`（含电量）。进程启动和库页计时开始时记录电量。
   - 退出时恢复自动关机（apo2；应用设置「退出时恢复自动关机」，默认开）：所有退出路径（删除键、闲置退出、菜单「退出应用」、返回键）都经过 `SonyAppPolicy.requestNativeExit`，在 `DAConnectionManager.finish()` 之前先发 `apo_info=APO/NORMAL` 广播，再用 `Settings.setAutoPowerOffTime` 把相机最近报告的省电时间设回去，日志 `apo_restore_on_exit reason=`、`apo_set_time`、失败时 `apo_restore_on_exit_failed`，写完立刻落盘；退出后 3 秒和 30 秒各记一次 `apo_post_exit`。
   - 新主机测试 `SessionPolicyTest`（选项、闲置计时、按键折叠）。
 

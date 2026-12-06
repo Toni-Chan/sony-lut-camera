@@ -205,6 +205,12 @@ public final class LibraryActivity extends Activity {
         SupportDiagnostics.event("apo_experiment_option","value="+next);
         PowerDiagnostics.apo(this,next,"library");render();
     }
+    private String exitKill(){return SessionPolicy.killMethod(getSharedPreferences(CAPTURE_OPTIONS,0).getString(SessionPolicy.EXIT_KILL,null));}
+    private void cycleExitKill(){
+        String next=SessionPolicy.nextKill(exitKill());
+        if(!getSharedPreferences(CAPTURE_OPTIONS,0).edit().putString(SessionPolicy.EXIT_KILL,next).commit()){showNotice("设置未保存","请检查后重试。");return;}
+        SupportDiagnostics.event("exit_kill_option","value="+next);render();
+    }
     private boolean restoreOnExit(){return getSharedPreferences(CAPTURE_OPTIONS,0).getBoolean(SessionPolicy.RESTORE_ON_EXIT,true);}
     private void toggleRestoreOnExit(){
         boolean next=!restoreOnExit();
@@ -306,6 +312,7 @@ public final class LibraryActivity extends Activity {
             rows.add(new CameraPage.Row("APO 实验","实验：每次回到前台发送 APO/NORMAL 广播",SessionPolicy.apoLabel(apoExperiment())));
             if(SonyAppPolicy.hasDebugHelper(this))rows.add(new CameraPage.Row("测试连接","打开已安装的相机调试工具","打开"));
             rows.add(new CameraPage.Row("退出时恢复自动关机","退出应用前发 APO/NORMAL 并重设省电时间",SessionPolicy.keepLabel(restoreOnExit())));
+            rows.add(new CameraPage.Row("退出后结束进程","退出到相机后结束本应用进程（关 / 延迟 / 立即）",SessionPolicy.killLabel(exitKill())));
             if(optionsFocus!=null){for(int i=0;i<rows.size();i++)if(rows.get(i).title.equals(optionsFocus))selection=i;optionsFocus=null;}
             page.note="当前验证机型 Sony A6300";page.footer="↑↓ 选择   ● 确认   MENU 返回";
         }else if(mode.equals("delete_confirm")){
@@ -581,6 +588,7 @@ public final class LibraryActivity extends Activity {
             else if(row.equals("屏幕常亮")){toggleKeepScreenOn();return;}
             else if(row.equals("APO 实验")){toggleApoExperiment();return;}
             else if(row.equals("退出时恢复自动关机")){toggleRestoreOnExit();return;}
+            else if(row.equals("退出后结束进程")){cycleExitKill();return;}
             else if(row.equals("导出诊断日志")){exportDiagnostics();return;}
             render();
         }else if(mode.equals("delete_confirm")){if(selection==1)deleteLut();else libraryPage();
@@ -672,7 +680,9 @@ public final class LibraryActivity extends Activity {
         SonyAppPolicy.register(LibraryActivity.this);
         if(page!=null&&!displayStarted)try{page.startDisplayTracking();displayStarted=true;}catch(Exception error){android.util.Log.w("LutLibrary","display_resume_after_recovery",error);}
     }};
-    @Override protected void onResume(){super.onResume();
+    /** True when ExitProcess may kill this process: nothing writing, no capture record open. */
+    boolean exitKillSafe(){return !busy&&!pendingExit&&!capturePending&&!captureRecoveryBlocked();}
+    @Override protected void onResume(){super.onResume();ExitProcess.onResume(this);
         PowerDiagnostics.keepScreen(this,keepScreenOn(),"library");PowerDiagnostics.apo(this,apoExperiment(),"library");tick.start();
         idle=new SessionPolicy.Idle(SessionPolicy.idleMillis(idleMinutes()),SystemClock.uptimeMillis());scheduleIdle();
         if(pendingExit){ui.removeCallbacks(runPendingExit);ui.post(runPendingExit);}

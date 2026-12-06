@@ -112,6 +112,8 @@ final class SonyAppPolicy {
         SupportDiagnostics.event("native_exit_requested","activity="+activity.getClass().getSimpleName()+" reason="+exitReason);
         android.util.Log.i("LutUI","native_exit_requested activity="+activity.getClass().getSimpleName());
         type.getMethod("finish").invoke(manager);
+        // Diagnostic build: finish() returned, so now decide what becomes of this process.
+        ExitProcess.afterNativeExit(activity,exitReason);
     }
     static void register(Activity activity){
         SupportDiagnostics.event("activity_resume",activity.getClass().getSimpleName());
